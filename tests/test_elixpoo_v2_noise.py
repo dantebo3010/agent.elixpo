@@ -82,9 +82,19 @@ def test_triage_asks_once_per_issue_even_after_edits(quiet_model) -> None:
 def test_triage_never_comments_on_pull_requests_or_bot_items(quiet_model) -> None:
     api = FakeApi()
     assert not _triage(api, _event("pull_request"))["commented"]
-    assert not _triage(api, _event("issue", user={"login": "elixpoo", "type": "User"}))["commented"]
-    assert not _triage(api, _event("issue", user={"login": "dependabot[bot]", "type": "Bot"}))["commented"]
+    assert _triage(api, _event("issue", user={"login": "elixpoo", "type": "User"}))["status"] == "skipped"
+    assert _triage(api, _event("issue", user={"login": "dependabot[bot]", "type": "Bot"}))["status"] == "skipped"
     assert api.posted == []
+
+
+def test_triage_spends_no_model_call_on_bot_items(quiet_model, monkeypatch) -> None:
+    async def fail(*args, **kwargs):
+        raise AssertionError("bot items must not reach the model")
+
+    monkeypatch.setattr(cli, "classify", fail)
+    assert _triage(FakeApi(), _event("pull_request", user={"login": "dependabot[bot]", "type": "Bot"}))[
+        "reason"
+    ] == "bot-authored item"
 
 
 def test_triage_stays_silent_when_nothing_is_missing(quiet_model) -> None:
@@ -152,3 +162,34 @@ def test_model_audit_flags_paid_only_and_missing_models() -> None:
         "triage: nova-fast (amazon/nova-micro-v1) is paid-only",
         "x: gone is not in the Pollinations catalog",
     ]
+
+
+def test_review_skips_draft_pull_requests(monkeypatch) -> None:
+    event = _pull_event()
+    event["pull_request"]["draft"] = True
+    api = FakeApi()
+    result = _review(monkeypatch, api, event)
+    assert result["reason"] == "draft pull request"
+    assert api.reviews == []
+
+
+def test_merge_summary_is_deterministic() -> None:
+    pull = {"title": "fix: quiet  triage", "body": "<!-- template -->\n\nStops duplicate\ncomments.\n\nMore detail."}
+    assert cli.merge_summary(pull) == "fix: quiet triage. Stops duplicate comments."
+    assert cli.merge_summary({"title": "t", "body": None}) == "t"
+    assert len(cli.merge_summary({"title": "x" * 900})) == 600
+
+
+def test_structured_result_ignores_echoed_evidence_keys() -> None:
+    from types import SimpleNamespace
+
+    from agents.elixpoo_v2.model import _structured
+
+    args = '{"kind": "issue", "labels": ["bug"], "needs_human": false, "human_message": ""}'
+    call = SimpleNamespace(function=SimpleNamespace(arguments=args))
+    response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(tool_calls=[call]))])
+    assert _structured(response, Classification, "record_classification").labels == ("bug",)
+    bad = SimpleNamespace(function=SimpleNamespace(arguments='{"labels": "not-a-list", "needs_human": "maybe"}'))
+    response.choices[0].message.tool_calls = [bad]
+    with pytest.raises(ValueError):
+        _structured(response, Classification, "record_classification")
