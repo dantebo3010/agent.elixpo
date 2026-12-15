@@ -23,6 +23,7 @@ restricted_secrets:
     - elixpoo-mentions.yml
     - elixpoo-triage.yml
   ELIXPOO_GIST_AGENTIC_TOKEN:
+    - cache-janitor.yml
     - discussions.yml
     - elixpo-ci.yml
     - elixpoo-merge-memory.yml
