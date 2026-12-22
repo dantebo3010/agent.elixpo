@@ -106,3 +106,16 @@ async def test_publish_is_idempotent(tmp_path) -> None:
     assert opened["status"] == "opened"
     assert duplicate["status"] == "already_open"
     assert len(api.refs) == 1
+
+
+async def test_crlf_callers_are_not_reported_as_changed(tmp_path) -> None:
+    folder = tmp_path / "distribution" / "workflows"
+    folder.mkdir(parents=True)
+    (folder / "elixpoo-triage.yml").write_bytes(b"triage\r\n")
+    (folder / "elixpoo-mentions.yml").write_bytes(b"mentions\r\n")
+    desired = desired_callers(tmp_path, manifest()["repositories"]["alpha"])
+    assert set(desired.values()) == {b"triage\n", b"mentions\n"}
+    api = API()
+    api.files[".github/workflows/elixpoo-triage.yml"] = b"triage\r\n"
+    api.files[".github/workflows/elixpoo-mentions.yml"] = b"mentions\r\n"
+    assert await plan_repository(api, "elixpo", "alpha", desired) == []
